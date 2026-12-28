@@ -6,6 +6,7 @@ What changes in eGlu (called Safience up to 1.0.7) from one version to the next,
 
 - On the Mac, iPhone and iPad, the bookmarks bar is named "Bookmarks Bar" in the Bookmark Manager (its side list, its title, Move to and the paths of what a search finds) and on a new tab's page, as the menus and buttons already name it; before, those read "Bookmarks bar". In a file eGlu exports the bar keeps Chrome's own name, so Chrome, Firefox and Safari still take it as their bar.
 - On iPhone and iPad, swiping a row in the Bookmark Manager offers "Rename…" for a folder and "Edit…" for a bookmark, as the row's menu does; before, both read "Edit".
+- The summary sheet no longer shows the Apple Intelligence caption above its Copy and Handoff buttons.
 - The summary sheet's Copy button uses a circular glass button on current iOS, with the standard bordered button on earlier releases.
 - The summary sheet's Copy button matches the height of the Handoff button.
 - On the Mac, overflowing Space controls keep the selected Space in view when you switch by keyboard, menu or search. The narrower bar fades at either edge only where more Spaces are hidden. In the top layout, many Spaces scroll instead of pushing navigation and the address out of the window. The active address stays visible when tabs are added, the window narrows or you return to a Space.
