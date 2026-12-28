@@ -1,3 +1,13 @@
+"Show All (%ld)" = "모두 보기 (%ld)";
+"Show all %ld open tabs" = "열린 탭 %ld개 모두 보기";
+"Show all %ld spaces" = "스페이스 %ld개 모두 보기";
+"Show all %ld commands" = "명령 %ld개 모두 보기";
+"Show all %ld settings" = "설정 %ld개 모두 보기";
+"Show all %ld tabs from other devices" = "다른 기기의 탭 %ld개 모두 보기";
+"Show all %ld bookmarks" = "북마크 %ld개 모두 보기";
+"Show all %ld history entries" = "방문 기록 %ld개 모두 보기";
+"Show all %ld local servers" = "로컬 서버 %ld개 모두 보기";
+"Show all %ld searches" = "검색 %ld개 모두 보기";
 "%1$@ %2$@" = "%1$@ %2$@";
 "%1$@ · %2$@" = "%1$@ · %2$@";
 "%1$@%2$@" = "%1$@%2$@";
@@ -31,7 +41,7 @@
 "Blocking Off for This Site" = "이 사이트의 차단이 꺼져 있음";
 "Blue" = "파란색";
 "Book" = "책";
-"Bookmarks bar" = "책갈피 막대";
+"Bookmarks Bar" = "책갈피 막대";
 "Bookmark Manager" = "책갈피 관리자";
 "Bookmark This Page" = "이 페이지를 책갈피에 추가";
 "Bookmark a page with ⌘D" = "⌘D로 페이지를 책갈피에 추가하세요";
@@ -365,3 +375,6 @@
 "Folders Already Present" = "폴더가 이미 있음";
 "%1$lld folders added to %2$@." = "%2$@에 폴더 %1$lld개를 추가했습니다.";
 "The folders in the file are already in %@." = "파일의 폴더가 모두 이미 %@에 있습니다.";
+"Extensions" = "확장 프로그램";
+"Each space's pinned tabs, in their order" = "각 공간의 고정된 탭과 순서";
+"Installed extensions and what they may do" = "설치된 확장 프로그램과 허용된 권한";
