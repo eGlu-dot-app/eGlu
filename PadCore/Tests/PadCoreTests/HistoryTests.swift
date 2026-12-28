@@ -48,6 +48,38 @@ final class HistoryTests: XCTestCase {
 
     // MARK: Finding it again
 
+    func testHistorySelectionIDsKeepKindsSpacesAndVisitsApart() {
+        let id = UUID()
+        let rows: Set<HistorySelection> = [
+            .page(space: space, key: id.uuidString),
+            .page(space: UUID(), key: id.uuidString),
+            .visit(id), .visit(UUID()), .handoff(id), .morePages, .moreHandoffs
+        ]
+        XCTAssertEqual(rows.count, 7)
+    }
+
+    func testHistorySelectionAfterLoadingMore() {
+        let first = HistorySelection.page(space: space, key: "first")
+        let next = HistorySelection.page(space: space, key: "next")
+        XCTAssertEqual(HistorySelection.firstNew(in: [first, next], after: [first]), next)
+        XCTAssertEqual(HistorySelection.firstNew(in: [next, first], after: [first]), next)
+        XCTAssertEqual(HistorySelection.firstNew(in: [first, next], after: [first, next]), next)
+        XCTAssertNil(HistorySelection.firstNew(in: [], after: []))
+        let handoff = HistorySelection.handoff(UUID())
+        XCTAssertEqual(HistorySelection.firstNew(in: [handoff], after: []), handoff)
+        XCTAssertEqual(HistorySelection.firstNew(in: [handoff], after: [handoff]), handoff)
+    }
+
+    func testSearchCapIsOnlyReachedAtTheLimit() {
+        XCTAssertFalse(History.searchIsCapped(count: 0))
+        XCTAssertFalse(History.searchIsCapped(count: History.searchLimit - 1))
+        XCTAssertTrue(History.searchIsCapped(count: History.searchLimit))
+        XCTAssertEqual(History.nextSearchLimit(after: 100), 200)
+        XCTAssertEqual(History.nextSearchLimit(after: 200), 300)
+        XCTAssertFalse(History.searchIsCapped(count: 100, limit: 200))
+        XCTAssertTrue(History.searchIsCapped(count: 200, limit: 200))
+    }
+
     func testWordsForWhenAreTakenOutAndNameAStretchOfTime() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Seoul")!
@@ -199,6 +231,28 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(byAddress.map(\.title), ["Onboarding flow"], "every word, from the address and the name")
         let elsewhere = try await history.search(space: UUID(), query: HistoryQuery(words: "figma"))
         XCTAssertTrue(elsewhere.isEmpty, "each space its own")
+    }
+
+    func testHistorySearchUsesTheSharedLimit() async throws {
+        let history = try store()
+        for index in 0..<250 {
+            try await history.record(try visit("https://example.com/match/\(index)", title: "Match \(index)"), now: now)
+        }
+        let matches = try await history.search(space: space, query: HistoryQuery(words: "match"), limit: History.searchLimit)
+        XCTAssertEqual(matches.count, History.searchLimit)
+        XCTAssertTrue(History.searchIsCapped(count: matches.count))
+        let secondLimit = History.nextSearchLimit(after: History.searchLimit)
+        let second = try await history.search(space: space, query: HistoryQuery(words: "match"), limit: secondLimit)
+        XCTAssertEqual(second.count, 200)
+        XCTAssertEqual(Array(second.prefix(matches.count)), matches)
+        XCTAssertTrue(History.searchIsCapped(count: second.count, limit: secondLimit))
+        let lastLimit = History.nextSearchLimit(after: secondLimit)
+        let last = try await history.search(space: space, query: HistoryQuery(words: "match"), limit: lastLimit)
+        XCTAssertEqual(last.count, 250)
+        XCTAssertEqual(Array(last.prefix(second.count)), second)
+        XCTAssertFalse(History.searchIsCapped(count: last.count, limit: lastLimit))
+        let empty = try await history.search(space: space, query: HistoryQuery(words: "absent"), limit: History.searchLimit)
+        XCTAssertFalse(History.searchIsCapped(count: empty.count))
     }
 
     func testAPageGoneToAgainIsOnePageCountedTwiceAndWantedMore() async throws {
