@@ -42,7 +42,7 @@
 "Blocking Off for This Site" = "Blocking Off for This Site";
 "Blue" = "Blue";
 "Book" = "Book";
-"Bookmarks bar" = "Bookmarks bar";
+"Bookmarks Bar" = "Bookmarks Bar";
 "Bookmark Manager" = "Bookmark Manager";
 "Bookmark This Page" = "Bookmark This Page";
 "Bookmark a page with ⌘D" = "Bookmark a page with ⌘D";
@@ -700,3 +700,6 @@
 "Folders Already Present" = "Folders Already Present";
 "%1$lld folders added to %2$@." = "%1$lld folders added to %2$@.";
 "The folders in the file are already in %@." = "The folders in the file are already in %@.";
+"Extensions" = "Extensions";
+"Each space's pinned tabs, in their order" = "Each space's pinned tabs, in their order";
+"Installed extensions and what they may do" = "Installed extensions and what they may do";
