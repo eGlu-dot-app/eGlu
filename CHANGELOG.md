@@ -9,6 +9,7 @@ What changes in eGlu (called Safience up to 1.0.7) from one version to the next,
 - The summary sheet no longer shows the Apple Intelligence caption above its Copy and Handoff buttons.
 - On iPad, narrow split controls now use a compact adaptive header with pane-switch and exit actions.
 - On iPad, switching panes in a narrow split keeps the selected page visible.
+- Tab and Shift-Tab skip controls disabled by a fieldset, while keeping enabled controls in its first legend reachable.
 - The summary sheet's Copy button uses a circular glass button on current iOS, with the standard bordered button on earlier releases.
 - The summary sheet's Copy button matches the height of the Handoff button.
 - On the Mac, overflowing Space controls keep the selected Space in view when you switch by keyboard, menu or search. The narrower bar fades at either edge only where more Spaces are hidden. In the top layout, many Spaces scroll instead of pushing navigation and the address out of the window. The active address stays visible when tabs are added, the window narrows or you return to a Space.
