@@ -4,9 +4,12 @@ What changes in eGlu (called Safience up to 1.0.7) from one version to the next,
 
 ## Unreleased
 
+- On the Mac, iPhone and iPad, the bookmarks bar is named "Bookmarks Bar" in the Bookmark Manager (its side list, its title, Move to and the paths of what a search finds) and on a new tab's page, as the menus and buttons already name it; before, those read "Bookmarks bar". In a file eGlu exports the bar keeps Chrome's own name, so Chrome, Firefox and Safari still take it as their bar.
+- On iPhone and iPad, swiping a row in the Bookmark Manager offers "Rename…" for a folder and "Edit…" for a bookmark, as the row's menu does; before, both read "Edit".
 - The summary sheet's Copy button uses a circular glass button on current iOS, with the standard bordered button on earlier releases.
 - The summary sheet's Copy button matches the height of the Handoff button.
 - On the Mac, the command bar has a clickable Open/Search action and a visible Cancel button. The action always submits what you typed; Return still takes the selected suggestion. Sending the unchanged address reloads the page.
+- A Chrome extension's content scripts read eGlu's shim once in each frame instead of once per entry: an entry an earlier one already gave it to, such as Dark Reader's later script and its scripting entry, no longer lists it again.
 - Extension messages release their fallback timers as soon as an answer arrives, avoiding unnecessary wakeups after the message is settled.
 - On iPhone, iPad and the Mac, history search shows its first 100 pages and handoffs, with Show More under each list to bring in another 100. The heading says how many are shown while more may be left; once all are loaded, the note and button go away.
 - Pages with the content blocker on spend less time before they show: its hiding rules are weighed once for each page and frame, not again for every image, script and request the page loads. Lists are made again once, on the first launch after the update.
@@ -18,6 +21,7 @@ What changes in eGlu (called Safience up to 1.0.7) from one version to the next,
 - On iPad and Mac, a space's tabs come in from its side of the row of spaces: from the right going to a space on the right, from the left going back, whether it is chosen by its button, a sweep or Next and Previous Space. Before, on the Mac they always came in from the right, and on iPad they didn't slide at all. Under Reduce Motion they only fade.
 - On iPhone and iPad, Summarize Page opens a summary over the page, written as Apple Intelligence reads it on the device. Copy its words or continue to Handoff; nothing is sent anywhere. It is offered only with Handoff turned on and Apple Intelligence available, never on protected sign-in pages. The page menu, command bar and ⌃⌥U open it.
 - The bundled page used by the summary UI tests is left out of Release builds.
+- On the Mac, iPhone and iPad, a new tab, or a tab loading again after a launch, no longer flashes white in dark mode while its page is on the way: until the page arrives the page area shows the window's own ground, dark in dark mode, where WebKit painted an empty white page. On iPhone and iPad the black that showed for a moment as a page arrived goes too. Pages look as they did once they show, one with no background of its own still white, and light mode is unchanged.
 
 ## 1.1.3
 
