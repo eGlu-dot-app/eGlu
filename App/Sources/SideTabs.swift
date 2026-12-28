@@ -453,6 +453,7 @@ private struct SidePinnedTab: View {
         .animation(.bar, value: selected)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tab.title.isEmpty ? String(localized: "Pinned Tab") : tab.title)
+        .accessibilityValue(Pinned.isOpen(tab) ? String(localized: "Open") : String(localized: "Unloaded"))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }
@@ -938,10 +939,15 @@ private struct SideTab: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(tab.label)
+            .accessibilityIdentifier("tab-\(tab.id)")
             .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityAction(named: Text(String(localized: "Close \(tab.label)"))) {
+                act(.close(tab.id))
+            }
             // Under the pointer, as the Mac's; on the tab on screen too, for a finger, which has no pointer.
             if selected || hovering {
-                SideClose { act(.close(tab.id)) }
+                SideClose(label: String(localized: "Close \(tab.label)"),
+                          accessibilityIdentifier: "close-tab-\(tab.id)") { act(.close(tab.id)) }
                     .transition(.opacity)
             }
         }
@@ -980,11 +986,13 @@ private struct SideTab: View {
 /// under the pointer, quiet until it is pointed at.
 struct SideClose: View {
     var label = String(localized: "Close Tab")
+    var accessibilityIdentifier: String? = nil
     let action: () -> Void
     @State private var hovering = false
 
+    @ViewBuilder
     var body: some View {
-        Button(action: action) {
+        let close = Button(action: action) {
             Image(systemName: "xmark")
                 .font(.system(size: 10, weight: .bold))
                 .frame(width: 20, height: 20)
@@ -995,6 +1003,11 @@ struct SideClose: View {
         .foregroundStyle(hovering ? Palette.ink : Side.secondary)
         .onHover { hovering = $0 }
         .accessibilityLabel(label)
+        if let accessibilityIdentifier {
+            close.accessibilityIdentifier(accessibilityIdentifier)
+        } else {
+            close
+        }
     }
 }
 
@@ -1222,7 +1235,8 @@ struct TabMenuItems: View {
             }
         }
         Section {
-            Button("Close Tab", systemImage: "xmark") { act(.close(tab.id)) }
+            Button(tab.isPinned ? String(localized: "Close and Unload") : String(localized: "Close Tab"),
+                   systemImage: "xmark") { act(.close(tab.id)) }
             if !tab.isPinned, !inBar, ordinary.count > 1 {
                 Button("Close Other Tabs", systemImage: "xmark.square", role: .destructive) {
                     act(.closeTabs(ordinary.map(\.id).filter { $0 != tab.id }))
