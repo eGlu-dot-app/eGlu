@@ -36,6 +36,12 @@ struct TabOverviewFilter {
 /// UIKit lets each one say.
 @MainActor
 final class TabOverviewController: UIViewController, UICollectionViewDelegate, UISearchBarDelegate {
+    private struct InitialPosition {
+        let spaceID: UUID
+        let tabID: UUID?
+        var snapshotApplied = false
+    }
+
     // The data source compares these off the main actor.
     nonisolated private enum Section: Hashable {
         case tabs
@@ -73,7 +79,9 @@ final class TabOverviewController: UIViewController, UICollectionViewDelegate, U
     private var watching: Set<AnyCancellable> = []
     private var applying = false
     private var shown = false
-    private var scrolledToCurrent = false
+    private var gridSpaceID: UUID?
+    private var snapshotGeneration = 0
+    private var initialPosition: InitialPosition?
 
     private static var headerHeight: CGFloat { max(52, UIFont.preferredFont(forTextStyle: .headline).lineHeight + 20) }
     private static var searchHeight: CGFloat { max(56, UIFont.preferredFont(forTextStyle: .body).lineHeight + 28) }
@@ -225,13 +233,11 @@ final class TabOverviewController: UIViewController, UICollectionViewDelegate, U
         collection.contentInset.bottom = below
         collection.verticalScrollIndicatorInsets.bottom = below
         fadeEdges()
-        // The tab on screen in the middle, once there is a grid to put it in.
-        if filter.isEmpty, !scrolledToCurrent, collection.bounds.height > 0, let current = window.tabID,
-           let path = source.indexPath(for: .tab(current)) {
-            scrolledToCurrent = true
-            collection.layoutIfNeeded()
-            collection.scrollToItem(at: path, at: .centeredVertically, animated: false)
-        }
+        positionAtInitialTabIfReady()
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        initialPosition = nil
     }
 
     /// This controller is also a manually laid-out child of TabSheet, where
@@ -258,6 +264,8 @@ final class TabOverviewController: UIViewController, UICollectionViewDelegate, U
 
     // Filtering is immediate, without list animations or moving keyboard focus.
     func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+        // What is typed starts at its first match, not at the tab on screen.
+        initialPosition = nil
         apply(animated: false)
         collection.setContentOffset(.zero, animated: false)
     }
@@ -387,7 +395,7 @@ final class TabOverviewController: UIViewController, UICollectionViewDelegate, U
                 var snapshot = source.snapshot()
                 if snapshot.itemIdentifiers.contains(.tab(id)) {
                     snapshot.reconfigureItems([.tab(id)])
-                    source.apply(snapshot, animatingDifferences: false)
+                    applySnapshot(snapshot, animatingDifferences: false, in: gridSpaceID ?? window.spaceID)
                 }
             }
             asking = nil
@@ -409,6 +417,11 @@ final class TabOverviewController: UIViewController, UICollectionViewDelegate, U
 
     private func apply(animated: Bool = true) {
         guard source != nil else { return }
+        let spaceID = window.spaceID
+        if gridSpaceID != spaceID {
+            gridSpaceID = spaceID
+            initialPosition = InitialPosition(spaceID: spaceID, tabID: window.tabID)
+        }
         // A pinned tab hidden on this device in Settings › Pinned Tabs stays
         // out of the dock, as out of the pinned list and the swipe, unless
         // it is the tab on screen (PageSlide).
@@ -432,8 +445,40 @@ final class TabOverviewController: UIViewController, UICollectionViewDelegate, U
         // What a card says (its name, the ring of the tab on screen) can
         // change without the card coming or going.
         snapshot.reconfigureItems(snapshot.itemIdentifiers)
-        source.apply(snapshot, animatingDifferences: animated && filter.isEmpty && shown && !UIAccessibility.isReduceMotionEnabled)
+        applySnapshot(snapshot, animatingDifferences: animated && filter.isEmpty && shown && !UIAccessibility.isReduceMotionEnabled, in: spaceID)
         shown = true
+    }
+
+    private func applySnapshot(_ snapshot: NSDiffableDataSourceSnapshot<Section, Item>, animatingDifferences: Bool, in spaceID: UUID) {
+        snapshotGeneration += 1
+        let generation = snapshotGeneration
+        initialPosition?.snapshotApplied = false
+        source.apply(snapshot, animatingDifferences: animatingDifferences) { [weak self] in
+            guard let self else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, snapshotGeneration == generation, window.spaceID == spaceID,
+                      var initialPosition, initialPosition.spaceID == spaceID else { return }
+                initialPosition.snapshotApplied = true
+                self.initialPosition = initialPosition
+                view.setNeedsLayout()
+                view.layoutIfNeeded()
+                positionAtInitialTabIfReady()
+            }
+        }
+    }
+
+    private func positionAtInitialTabIfReady() {
+        guard let initialPosition, initialPosition.snapshotApplied,
+              initialPosition.spaceID == window.spaceID,
+              collection.bounds.width > 0, collection.bounds.height > 0 else { return }
+        collection.layoutIfNeeded()
+        let path = initialPosition.tabID.flatMap { source.indexPath(for: .tab($0)) }
+        self.initialPosition = nil
+        if let path {
+            collection.scrollToItem(at: path, at: .centeredVertically, animated: false)
+        } else {
+            collection.setContentOffset(.zero, animated: false)
+        }
     }
 
     private func showEmpty(_ kind: EmptyKind?) {

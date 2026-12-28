@@ -11,6 +11,7 @@ What changes in eGlu (called Safience up to 1.0.7) from one version to the next,
 - On iPad, switching panes in a narrow split keeps the selected page visible.
 - Tab and Shift-Tab skip controls disabled by a fieldset, while keeping enabled controls in its first legend reachable.
 - Tab close controls name the tab they close and offer the same close action from each unpinned tab's accessibility element.
+- On iPhone, the tabs sheet centers the selected tab after switching spaces, instead of keeping the other space's scroll position; with no selected tab in the grid, it starts at the top.
 - The summary sheet's Copy button uses a circular glass button on current iOS, with the standard bordered button on earlier releases.
 - The summary sheet's Copy button matches the height of the Handoff button.
 - On the Mac, overflowing Space controls keep the selected Space in view when you switch by keyboard, menu or search. The narrower bar fades at either edge only where more Spaces are hidden. In the top layout, many Spaces scroll instead of pushing navigation and the address out of the window. The active address stays visible when tabs are added, the window narrows or you return to a Space.
