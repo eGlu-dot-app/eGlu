@@ -1387,16 +1387,17 @@ final class WindowModel: ObservableObject, PageHost {
 
     /// A row of the command bar, chosen.
     func run(_ suggestion: Suggestion, purpose: CommandBarPurpose) {
+        if suggestions.expand(suggestion) { return }
         commandBar = nil
         switch suggestion.action {
+        case .showAll: return
         case .tab(let id): select(id)
         case .open(let url):
             HistoryRecorder.shared.expect(.typed, url)
             open(url, newTab: purpose == .newTab)
         case .space(let id): showSpace(id)
         case .command(let command): perform(command)
-        case .setting(.appIcon): DockIcon.shared.showInSettings()
-        case .setting: Session.shared.openSettings?()
+        case .setting(let anchor): SettingsPane.show(anchor)
         case .go(let text): go(text, newTab: purpose == .newTab)
         }
     }
