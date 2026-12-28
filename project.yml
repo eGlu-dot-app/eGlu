@@ -250,6 +250,20 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.taehee.safience.summary-ui-tests
         GENERATE_INFOPLIST_FILE: YES
+  # Exercise the production UIKit/SwiftUI motion without loading the browser,
+  # its website stores, or the app's newer-SDK-only device integrations.
+  eGlu Command Bar Motion Tests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: App/Sources/CommandBarMotion.swift
+      - path: Tests/CommandBarMotionTests.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.taehee.safience.commandbarmotiontests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_STRICT_CONCURRENCY: complete
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
   # The Mac app's Page against a real WKWebView (Tests/MacPage), inside
   # eGlu Mac as the Test configuration builds it (scheme eGlu Mac Page Tests).
   eGlu Mac Page Tests:
@@ -329,6 +343,13 @@ schemes:
       config: Test
       targets:
         - eGlu Suggestion Tests
+  eGlu Command Bar Motion Tests:
+    build:
+      targets:
+        eGlu Command Bar Motion Tests: [test]
+    test:
+      targets:
+        - eGlu Command Bar Motion Tests
   Site Icons Tests:
     build:
       targets:
