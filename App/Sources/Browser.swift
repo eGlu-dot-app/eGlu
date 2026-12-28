@@ -546,21 +546,22 @@ final class Browser: UIViewController, PageHost, UIAdaptivePresentationControlle
         if !Session.shared.needsWelcome { page?.reviewPendingDialog() }
         guard connected, Session.shared.needsWelcome, Browser.welcomeOwner == nil,
               viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
-              presentedViewController == nil else { return }
+              presentedViewController == nil,
+              let progress = Session.shared.resumeWelcome(in: model.spaceID),
+              let spaceID = progress.spaceID else { return }
         Browser.welcomeOwner = self
-        let welcome = UIHostingController(rootView: Welcome(session: Session.shared, spaceID: model.spaceID) { [weak self] in
-            guard let self, Browser.welcomeOwner === self else { return }
-            Task { [weak self] in
+        let welcome = UIHostingController(rootView: Welcome(session: Session.shared, spaceID: spaceID,
+                                                           step: progress.step) { [weak self] reason in
+            guard let self, Browser.welcomeOwner === self else { return false }
+            guard await Session.shared.finishWelcome(reason), Browser.welcomeOwner === self else { return false }
+            self.dismiss(animated: true) { [weak self] in
                 guard let self else { return }
-                guard await Session.shared.finishWelcome(), Browser.welcomeOwner === self else { return }
-                self.dismiss(animated: true) { [weak self] in
-                    guard let self else { return }
-                    if Browser.welcomeOwner === self { Browser.welcomeOwner = nil }
-                    self.focusPage()
-                    self.page?.reviewPendingDialog()
-                }
+                if Browser.welcomeOwner === self { Browser.welcomeOwner = nil }
+                self.focusPage()
+                self.page?.reviewPendingDialog()
             }
-        }.safeAreaInset(edge: .top, spacing: 0) { WorkspaceSaveStatusView() })
+            return true
+        })
         welcome.modalPresentationStyle = .formSheet
         welcome.preferredContentSize = CGSize(width: 520, height: 680)
         welcome.isModalInPresentation = true
@@ -578,7 +579,7 @@ final class Browser: UIViewController, PageHost, UIAdaptivePresentationControlle
         #endif
         guard connected, presentedViewController == nil,
               WritingAsk.decision(welcomePending: Session.shared.needsWelcome,
-                                  asked: WritingAsked.wasAsked) == .sheet,
+                                  asked: WritingAsked.wasAsked, setupSkipped: Session.shared.skippedSetup) == .sheet,
               WritingChecker.canCheck,
               Browser.welcomeOwner === self || Browser.welcomeOwner == nil,
               viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive else { return }
@@ -654,9 +655,11 @@ final class Browser: UIViewController, PageHost, UIAdaptivePresentationControlle
         sidebarSwipe = SidebarSwipe(on: side.view) { [weak self] way in self?.stepSpace(way) }
         let saveStatus = embed(WorkspaceSaveStatusView())
         saveStatus.sizingOptions = .intrinsicContentSize
-        saveStatus.view.isHidden = session.persistence.state.failure == nil
+        saveStatus.view.isHidden = session.persistence.state.failure == nil || session.needsWelcome
         session.persistence.$state.sink { [weak saveStatus] state in
-            saveStatus?.view.isHidden = state.failure == nil
+            // Setup owns recovery while it is pending. Don't show another
+            // retry behind its modal (or grow the dimmed browser's chrome).
+            saveStatus?.view.isHidden = state.failure == nil || Session.shared.needsWelcome
         }.store(in: &subscriptions)
         let top = embed(TopBar(session: session, window: model) { [weak self] in self?.act($0) })
         topBarHeight = top.view.heightAnchor.constraint(equalToConstant: Metrics.bar)
@@ -2611,10 +2614,12 @@ final class Browser: UIViewController, PageHost, UIAdaptivePresentationControlle
         case .go(let text):
             // Read before typing ends, which lets the rows go.
             let chosen = model.suggestions.selected
+            if let chosen, model.suggestions.expand(chosen) { return }
             let made = madeForBar
             model.editingAddress = false
             if let chosen { take(chosen, leaving: made) } else { go(text) }
         case .suggestion(let row):
+            if model.suggestions.expand(row) { return }
             let made = madeForBar
             model.editingAddress = false
             take(row, leaving: made)
@@ -3508,6 +3513,7 @@ final class Browser: UIViewController, PageHost, UIAdaptivePresentationControlle
     /// is the new tab the bar was opened for, if it was.
     private func take(_ row: Suggestion, leaving made: MadeTab? = nil) {
         switch row.action {
+        case .showAll: return
         case .tab(let tab):
             refreshChrome()
             act(.select(tab))
@@ -3637,6 +3643,7 @@ final class Browser: UIViewController, PageHost, UIAdaptivePresentationControlle
             self?.dismiss(animated: true) { self?.focusPage() }
         })
         settings.modalPresentationStyle = .formSheet
+        if !Device.phone { settings.preferredContentSize = CGSize(width: 1000, height: 760) }
         settings.presentationController?.delegate = self
         present(settings, animated: true)
     }

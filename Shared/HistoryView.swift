@@ -23,6 +23,10 @@ struct HistoryView: View {
     @State private var days: [HistoryDay] = []
     @State private var found: [HistoryPage] = []
     @State private var foundHandoffs: [HistoryHandoff] = []
+    @State private var pageLimit = History.searchLimit
+    @State private var handoffLimit = History.searchLimit
+    @State private var pageSearch: Task<Void, Never>?
+    @State private var handoffSearch: Task<Void, Never>?
     /// The words `found` answers, so "No Results" waits for the store.
     @State private var searched: String?
     /// What Apple Intelligence made of the words sent with Return
@@ -47,6 +51,7 @@ struct HistoryView: View {
     #if os(macOS)
     /// A handoff's file shown in Quick Look.
     @State private var previewed: URL?
+    @State private var selection: HistorySelection?
     #endif
     @State private var loadingProblem: HistoryOperationError?
     @State private var clearRequest: HistoryRecorder.ClearRequest?
@@ -83,7 +88,8 @@ struct HistoryView: View {
         }
         // Reloaded as words are typed (a moment after the last), as the filter
         // changes, and as history does.
-        .task(id: Reload(text: text, filter: filter, revision: recorder.revision, understood: understood?.text)) { await load() }
+        .task(id: searchIdentity) { await load() }
+        .onDisappear { stopSearchPaging() }
         .sheet(isPresented: $clearing) {
             ClearHistoryView(spaceID: spaceID) { clearing = false }
         }
@@ -120,7 +126,7 @@ struct HistoryView: View {
     @ViewBuilder
     private var list: some View {
         let searching = !text.trimmingCharacters(in: .whitespaces).isEmpty
-        List {
+        historyList {
             if clearBusy { ProgressView("Clearing history…") }
             if let issue = clearProblem {
                 Section {
@@ -139,19 +145,75 @@ struct HistoryView: View {
                 Section {
                     ForEach(found) { page in
                         row(page, time: page.last, day: true)
+                            #if os(macOS)
+                            .tag(HistorySelection.page(space: page.space, key: page.key))
+                            .id(HistorySelection.page(space: page.space, key: page.key))
+                            #endif
                     }
+                    #if os(macOS)
+                    if searchReady, History.searchIsCapped(count: found.count, limit: pageLimit) {
+                        morePagesRow
+                            .tag(HistorySelection.morePages)
+                            .id(HistorySelection.morePages)
+                    }
+                    #endif
                 } header: {
+                    if loaded, loadingProblem == nil, searched == text.trimmingCharacters(in: .whitespaces),
+                       History.searchIsCapped(count: found.count, limit: pageLimit) {
+                        Text("Showing the first \(found.count) page matches")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                     if understanding {
                         Label("Asking Apple Intelligence…", systemImage: "sparkles")
                     } else if let understood, understood.text == text.trimmingCharacters(in: .whitespaces) {
                         Label(Self.describe(understood.query), systemImage: "sparkles")
                     }
+                } footer: {
+                    #if os(iOS)
+                    if searchReady, History.searchIsCapped(count: found.count, limit: pageLimit) {
+                        Button("Show More") { showMore(handoffs: false) }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(Text("Show \(History.searchLimit) more pages"))
+                            .disabled(pageSearch != nil)
+                    }
+                    #endif
                 }
                 if !foundHandoffs.isEmpty {
-                    Section("Handoffs") {
+                    Section {
                         ForEach(foundHandoffs) { handoff in
                             row(handoff, day: true)
+                                #if os(macOS)
+                                .tag(HistorySelection.handoff(handoff.id))
+                                .id(HistorySelection.handoff(handoff.id))
+                                #endif
                         }
+                        #if os(macOS)
+                        if searchReady, History.searchIsCapped(count: foundHandoffs.count, limit: handoffLimit) {
+                            moreHandoffsRow
+                                .tag(HistorySelection.moreHandoffs)
+                                .id(HistorySelection.moreHandoffs)
+                        }
+                        #endif
+                    } header: {
+                        Text("Handoffs")
+                        if loaded, loadingProblem == nil, searched == text.trimmingCharacters(in: .whitespaces),
+                           History.searchIsCapped(count: foundHandoffs.count, limit: handoffLimit) {
+                            Text("Showing the first \(foundHandoffs.count) handoff matches")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    } footer: {
+                        #if os(iOS)
+                        if searchReady, History.searchIsCapped(count: foundHandoffs.count, limit: handoffLimit) {
+                            Button("Show More") { showMore(handoffs: true) }
+                                .buttonStyle(.borderless)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel(Text("Show \(History.searchLimit) more handoffs"))
+                                .disabled(handoffSearch != nil)
+                        }
+                        #endif
                     }
                 }
             } else {
@@ -165,6 +227,10 @@ struct HistoryView: View {
                                     row(entry.page, time: entry.time, day: false)
                                 }
                             }
+                            #if os(macOS)
+                            .tag(entry.handoff.map { HistorySelection.handoff($0.id) } ?? .visit(entry.id))
+                            .id(entry.handoff.map { HistorySelection.handoff($0.id) } ?? .visit(entry.id))
+                            #endif
                             .onAppear { if entry.id == days.last?.entries.last?.id { showOlder() } }
                         }
                     } header: {
@@ -212,6 +278,76 @@ struct HistoryView: View {
             }
         }
     }
+
+    @ViewBuilder
+    private func historyList<Content: View>(@ViewBuilder content: @escaping () -> Content) -> some View {
+        #if os(macOS)
+        ScrollViewReader { proxy in
+            List(selection: $selection, content: content)
+                .contextMenu(forSelectionType: HistorySelection.self) { _ in
+                } primaryAction: { rows in
+                    if let row = rows.first { activate(row) }
+                }
+                .onChange(of: selection) { _, row in
+                    if let row { proxy.scrollTo(row) }
+                }
+        }
+        #else
+        List(content: content)
+        #endif
+    }
+
+    #if os(macOS)
+    private var morePagesRow: some View {
+        Button { showMore(handoffs: false) } label: { moreLabel }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(Text("Show \(History.searchLimit) more pages"))
+            .disabled(pageSearch != nil)
+    }
+
+    private var moreHandoffsRow: some View {
+        Button { showMore(handoffs: true) } label: { moreLabel }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(Text("Show \(History.searchLimit) more handoffs"))
+            .disabled(handoffSearch != nil)
+    }
+
+    private func activate(_ row: HistorySelection) {
+        guard !clearBusy else { return }
+        switch row {
+        case .page(let space, let key):
+            if let page = found.first(where: { $0.space == space && $0.key == key }) {
+                open(page.url, false)
+                done()
+            }
+        case .visit(let id):
+            if let entry = entries.first(where: { $0.id == id }) {
+                open(entry.page.url, false)
+                done()
+            }
+        case .handoff(let id):
+            if let handoff = foundHandoffs.first(where: { $0.id == id }) ?? entries.compactMap(\.handoff).first(where: { $0.id == id }) {
+                previewed = handoff.file
+            }
+        case .morePages:
+            if searchReady, pageSearch == nil { showMore(handoffs: false) }
+        case .moreHandoffs:
+            if searchReady, handoffSearch == nil { showMore(handoffs: true) }
+        }
+    }
+
+    private var moreLabel: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text("Show More")
+            Text(" ").font(.subheadline).hidden().accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+    }
+    #endif
 
     // MARK: The filter
 
@@ -370,10 +506,64 @@ struct HistoryView: View {
     // MARK: Loading
 
     private struct Reload: Equatable {
+        var space: UUID
         var text: String
         var filter: HistoryFilter
         var revision: Int
         var understood: String?
+    }
+
+    private var searchIdentity: Reload {
+        Reload(space: spaceID, text: text, filter: filter, revision: recorder.revision, understood: understood?.text)
+    }
+
+    private var searchReady: Bool {
+        loaded && loadingProblem == nil && searched == text.trimmingCharacters(in: .whitespaces)
+    }
+
+    private func stopSearchPaging() {
+        pageSearch?.cancel()
+        handoffSearch?.cancel()
+        pageSearch = nil
+        handoffSearch = nil
+    }
+
+    private func showMore(handoffs: Bool) {
+        let identity = searchIdentity
+        let words = text.trimmingCharacters(in: .whitespaces)
+        let query = understood?.text == words ? understood?.query : nil
+        let parsed = query ?? HistoryQuery.parse(words, now: Date())
+        let limit = History.nextSearchLimit(after: handoffs ? handoffLimit : pageLimit)
+        let task = Task {
+            if handoffs {
+                let result = await recorder.handoffSearchResult(space: spaceID, query: parsed, limit: limit, filter: filter)
+                guard !Task.isCancelled, identity == searchIdentity else { return }
+                switch result {
+                case .success(let rows):
+                    #if os(macOS)
+                    selection = HistorySelection.firstNew(in: rows.map { .handoff($0.id) }, after: foundHandoffs.map { .handoff($0.id) })
+                    #endif
+                    foundHandoffs = rows
+                    handoffLimit = limit
+                case .failure(let issue): loadingProblem = issue
+                }
+                handoffSearch = nil
+            } else {
+                let result = await recorder.searchResult(space: spaceID, query: parsed, limit: limit, filter: filter)
+                guard !Task.isCancelled, identity == searchIdentity else { return }
+                switch result {
+                case .success(let rows):
+                    #if os(macOS)
+                    selection = HistorySelection.firstNew(in: rows.map { .page(space: $0.space, key: $0.key) }, after: found.map { .page(space: $0.space, key: $0.key) })
+                    #endif
+                    found = rows
+                    pageLimit = limit
+                case .failure(let issue): loadingProblem = issue
+                }
+                pageSearch = nil
+            }
+        }
+        if handoffs { handoffSearch = task } else { pageSearch = task }
     }
 
     /// Apple Intelligence, where it is on: Return asks it what the words mean.
@@ -411,6 +601,12 @@ struct HistoryView: View {
 
     private func load() async {
         stopPaging()
+        #if os(macOS)
+        selection = nil
+        #endif
+        stopSearchPaging()
+        pageLimit = History.searchLimit
+        handoffLimit = History.searchLimit
         loaded = false
         loadingProblem = nil
         let words = text.trimmingCharacters(in: .whitespaces)
@@ -425,9 +621,9 @@ struct HistoryView: View {
             // What Apple Intelligence made of these words, if it was asked; else the words as typed.
             let query = understood?.text == words ? understood?.query : nil
             let parsed = query ?? HistoryQuery.parse(words, now: Date())
-            let result = await recorder.searchResult(space: spaceID, query: parsed, limit: 100, filter: filter)
+            let result = await recorder.searchResult(space: spaceID, query: parsed, limit: History.searchLimit, filter: filter)
             guard !Task.isCancelled else { return }
-            let handoffs = await recorder.handoffSearchResult(space: spaceID, query: parsed, limit: 100, filter: filter)
+            let handoffs = await recorder.handoffSearchResult(space: spaceID, query: parsed, limit: History.searchLimit, filter: filter)
             guard !Task.isCancelled else { return }
             switch (result, handoffs) {
             case (.success(let pages), .success(let made)): found = pages; foundHandoffs = made; searched = words
