@@ -19,6 +19,146 @@
         }
       }
     },
+    "Saving Setup…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saving Setup…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정 저장 중…"
+          }
+        }
+      }
+    },
+    "Setup hasn't finished. Your choices are still here. Retry saving to finish." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Setup hasn't finished. Your choices are still here. Retry saving to finish."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정이 완료되지 않았습니다. 선택한 내용은 그대로 있습니다. 저장을 다시 시도해 완료하세요."
+          }
+        }
+      }
+    },
+    "Opened from search" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opened from search"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검색에서 연 항목"
+          }
+        }
+      }
+    },
+    "Welcome" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welcome"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "환영합니다"
+          }
+        }
+      }
+    },
+    "Finish" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finish"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마무리"
+          }
+        }
+      }
+    },
+    "Show More" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show More"
+          }
+        }
+      }
+    },
+    "Show %lld more pages" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show %lld more pages"
+          }
+        }
+      }
+    },
+    "Show %lld more handoffs" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show %lld more handoffs"
+          }
+        }
+      }
+    },
+    "Showing the first %lld page matches" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Showing the first %lld page matches"
+          }
+        }
+      }
+    },
+    "Showing the first %lld handoff matches" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Showing the first %lld handoff matches"
+          }
+        }
+      }
+    },
     "Not included, %@ characters" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2741,16 +2881,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "EasyList, EasyPrivacy 및 YousList는 eGlu에 포함되어 있습니다. 다른 목록은 켤 때 다운로드됩니다."
-          }
-        }
-      }
-    },
-    "Edit" : {
-      "localizations" : {
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "편집"
           }
         }
       }

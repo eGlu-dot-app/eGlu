@@ -62,6 +62,13 @@ final class Session: ObservableObject {
 
     /// Asked from any thread: the filter lists are read and written away from the main one.
     nonisolated static var folder: URL {
+        #if DEBUG
+        if PageMindTesting.enabled {
+            let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            return support.appendingPathComponent("SafienceSummaryUITests", isDirectory: true)
+        }
+        #endif
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["EGLU_ISOLATED_QA"] == "1",
            let path = ProcessInfo.processInfo.environment["EGLU_DATA_ROOT"], !path.isEmpty, path.hasPrefix("/") {
@@ -82,7 +89,17 @@ final class Session: ObservableObject {
         workspace = opened.workspace
         workspaceProblem = opened.problem
         if opened.created { Session.welcomeIfNew() }
+        #if DEBUG
+        var initialPreferences = Preferences.stored(in: .standard, key: Session.preferencesKey)
+        if PageMindTesting.enabled {
+            initialPreferences.handoff = !ProcessInfo.processInfo.arguments.contains("-UITestHandoffOff")
+            initialPreferences.iCloudSync = false
+        }
+        preferences = initialPreferences
+        if PageMindTesting.enabled { hasIntelligence = true }
+        #else
         preferences = Preferences.stored(in: .standard, key: Session.preferencesKey)
+        #endif
     }
 
     /// Once, at launch, before the first window.
@@ -147,11 +164,42 @@ final class Session: ObservableObject {
     // MARK: The welcome
 
     private static let welcomeKey = "welcome"
+    private static let welcomeProgressKey = "welcomeProgress"
+
+    private var setupProgress: SetupProgress? {
+        SetupProgress.restore(data: UserDefaults.standard.data(forKey: Self.welcomeProgressKey),
+                              legacyState: UserDefaults.standard.string(forKey: Self.welcomeKey))
+    }
 
     /// A first launch whose welcome hasn't been finished or skipped yet: kept
     /// across launches, so quitting halfway brings it back.
     var needsWelcome: Bool {
-        canUseWorkspace && UserDefaults.standard.string(forKey: Session.welcomeKey) == "pending"
+        #if DEBUG
+        if PageMindTesting.enabled { return false }
+        #endif
+        return canUseWorkspace && setupProgress?.isPending == true
+    }
+
+    var skippedSetup: Bool { setupProgress?.completion == .skipped }
+
+    func resumeWelcome(in preferredSpaceID: UUID) -> SetupProgress? {
+        guard needsWelcome,
+              let progress = setupProgress?.resuming(spaceIDs: workspace.spaces.map(\.id),
+                                                    preferredSpaceID: preferredSpaceID,
+                                                    asksWriting: WritingChecker.canCheck && !WritingAsked.wasAsked) else { return nil }
+        keepSetupProgress(progress)
+        return progress
+    }
+
+    func visitWelcome(_ step: SetupProgress.Step) {
+        guard var progress = setupProgress, progress.isPending else { return }
+        progress.visit(step)
+        keepSetupProgress(progress)
+    }
+
+    private func keepSetupProgress(_ progress: SetupProgress) {
+        guard let data = try? JSONEncoder().encode(progress) else { return }
+        UserDefaults.standard.set(data, forKey: Self.welcomeProgressKey)
     }
 
     /// A workspace just made for a first launch: its welcome, unless one was seen already.
@@ -161,11 +209,17 @@ final class Session: ObservableObject {
         }
     }
 
-    func finishWelcome() async -> Bool {
+    func finishWelcome(_ reason: SetupProgress.Completion) async -> Bool {
         guard !finishingWelcome else { return false }
         finishingWelcome = true
         defer { finishingWelcome = false }
         guard await saveWorkspaceNow(), !persistence.state.isDirty else { return false }
+        guard var progress = setupProgress, progress.isPending else { return false }
+        // Skipping declines unanswered setup prompts; it never enables a
+        // preference. Mark only after saving, so a failed exit stays pending.
+        if reason == .skipped { WritingAsked.markAsked() }
+        progress.complete(reason)
+        keepSetupProgress(progress)
         UserDefaults.standard.set("done", forKey: Session.welcomeKey)
         return true
     }

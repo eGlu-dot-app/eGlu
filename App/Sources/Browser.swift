@@ -546,21 +546,22 @@ final class Browser: UIViewController, PageHost, UIAdaptivePresentationControlle
         if !Session.shared.needsWelcome { page?.reviewPendingDialog() }
         guard connected, Session.shared.needsWelcome, Browser.welcomeOwner == nil,
               viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
-              presentedViewController == nil else { return }
+              presentedViewController == nil,
+              let progress = Session.shared.resumeWelcome(in: model.spaceID),
+              let spaceID = progress.spaceID else { return }
         Browser.welcomeOwner = self
-        let welcome = UIHostingController(rootView: Welcome(session: Session.shared, spaceID: model.spaceID) { [weak self] in
-            guard let self, Browser.welcomeOwner === self else { return }
-            Task { [weak self] in
+        let welcome = UIHostingController(rootView: Welcome(session: Session.shared, spaceID: spaceID,
+                                                           step: progress.step) { [weak self] reason in
+            guard let self, Browser.welcomeOwner === self else { return false }
+            guard await Session.shared.finishWelcome(reason), Browser.welcomeOwner === self else { return false }
+            self.dismiss(animated: true) { [weak self] in
                 guard let self else { return }
-                guard await Session.shared.finishWelcome(), Browser.welcomeOwner === self else { return }
-                self.dismiss(animated: true) { [weak self] in
-                    guard let self else { return }
-                    if Browser.welcomeOwner === self { Browser.welcomeOwner = nil }
-                    self.focusPage()
-                    self.page?.reviewPendingDialog()
-                }
+                if Browser.welcomeOwner === self { Browser.welcomeOwner = nil }
+                self.focusPage()
+                self.page?.reviewPendingDialog()
             }
-        }.safeAreaInset(edge: .top, spacing: 0) { WorkspaceSaveStatusView() })
+            return true
+        })
         welcome.modalPresentationStyle = .formSheet
         welcome.preferredContentSize = CGSize(width: 520, height: 680)
         welcome.isModalInPresentation = true
@@ -573,9 +574,12 @@ final class Browser: UIViewController, PageHost, UIAdaptivePresentationControlle
     /// welcome's role, and the device can check (Decided 7). It can't be
     /// swiped away by accident; Not Now and Check My Writing end it.
     func askAboutWritingIfNeeded() {
+        #if DEBUG
+        if PageMindTesting.enabled { return }
+        #endif
         guard connected, presentedViewController == nil,
               WritingAsk.decision(welcomePending: Session.shared.needsWelcome,
-                                  asked: WritingAsked.wasAsked) == .sheet,
+                                  asked: WritingAsked.wasAsked, setupSkipped: Session.shared.skippedSetup) == .sheet,
               WritingChecker.canCheck,
               Browser.welcomeOwner === self || Browser.welcomeOwner == nil,
               viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive else { return }
@@ -651,9 +655,11 @@ final class Browser: UIViewController, PageHost, UIAdaptivePresentationControlle
         sidebarSwipe = SidebarSwipe(on: side.view) { [weak self] way in self?.stepSpace(way) }
         let saveStatus = embed(WorkspaceSaveStatusView())
         saveStatus.sizingOptions = .intrinsicContentSize
-        saveStatus.view.isHidden = session.persistence.state.failure == nil
+        saveStatus.view.isHidden = session.persistence.state.failure == nil || session.needsWelcome
         session.persistence.$state.sink { [weak saveStatus] state in
-            saveStatus?.view.isHidden = state.failure == nil
+            // Setup owns recovery while it is pending. Don't show another
+            // retry behind its modal (or grow the dimmed browser's chrome).
+            saveStatus?.view.isHidden = state.failure == nil || Session.shared.needsWelcome
         }.store(in: &subscriptions)
         let top = embed(TopBar(session: session, window: model) { [weak self] in self?.act($0) })
         topBarHeight = top.view.heightAnchor.constraint(equalToConstant: Metrics.bar)
@@ -2437,6 +2443,7 @@ final class Browser: UIViewController, PageHost, UIAdaptivePresentationControlle
         case .contentBlocking: switchBlocking()
         case .linkMenu: switchOwnMenus()
         case .find: page?.find()
+        case .summarizePage: summarizePage()
         case .handoff: handoff()
         case .handoffFile: chooseHandoffFile()
         case .history: openHistory()
@@ -3195,6 +3202,29 @@ final class Browser: UIViewController, PageHost, UIAdaptivePresentationControlle
     private func handoff() {
         guard let page, !page.isHandsOff, page.view.url != nil else { return }
         handoff(source: page)
+    }
+
+    private func summarizePage() {
+        guard let page, let url = page.address, model.canHandoff, presentedViewController == nil else { return }
+        let job = PageSummaryJob(source: page, url: url) { [weak self, weak page] in
+            guard let self, let page else { return false }
+            return self.page === page && page.address == url && !page.isHandsOff
+                && Session.shared.preferences.handoff && Session.shared.hasIntelligence
+        }
+        let controller = UIHostingController(rootView: PageSummarySheet(job: job) { [weak self, weak page] in
+            self?.dismiss(animated: true) { [weak self, weak page] in
+                guard let self, let page, self.page === page, page.address == url else { return }
+                self.handoff()
+            }
+        })
+        controller.modalPresentationStyle = .pageSheet
+        controller.preferredContentSize = CGSize(width: 540, height: 580)
+        if let sheet = controller.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = true
+        }
+        present(controller, animated: true)
     }
 
     /// The page or a file on it handed to another app: a link's file, a
