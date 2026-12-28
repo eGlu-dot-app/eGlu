@@ -65,7 +65,7 @@ enum Device {
         // it, no bar, no keys, no menu.
         case .reloadOrigin, .developerMode, .elementPicture: return !phone
         // Only where Settings has turned it on, and only with Apple Intelligence to ask.
-        case .handoff, .handoffFile: return Session.shared.preferences.handoff && Session.shared.hasIntelligence
+        case .summarizePage, .handoff, .handoffFile: return Session.shared.preferences.handoff && Session.shared.hasIntelligence
         case .diagnostics: return diagnostics
         // Only where Settings has turned checking on (Writing).
         case .acceptWritingSuggestion: return Session.shared.preferences.writing
@@ -76,6 +76,7 @@ enum Device {
     /// Whether this window offers the command: as offers(_:compact:) for
     /// its width, and New Window only where it can open one.
     static func offers(_ command: Command, in window: WindowModel) -> Bool {
+        if command == .summarizePage { return window.canHandoff }
         if command == .contentBlocking { return window.blocking != nil }
         if command == .linkMenu { return window.ownMenus != nil }
         // A command of the open card only (Decided 8).
@@ -106,13 +107,27 @@ enum Device {
     /// Icon only where the system lets an app change it, Handoff only where
     /// the device has Apple Intelligence, Diagnostics only in a build from Xcode.
     @MainActor static func offers(_ anchor: SettingsAnchor, compact: Bool) -> Bool {
+        let layouts = settingsLayouts(compact: compact)
+        return offers(anchor, phoneLayout: layouts.phone, padLayout: layouts.pad)
+    }
+
+    /// Whether Settings has that part with these layouts' parts (offers).
+    @MainActor static func offers(_ anchor: SettingsAnchor, phoneLayout: Bool, padLayout: Bool,
+                                  keyboard: Bool = false) -> Bool {
         if anchor == .appIcon, !UIApplication.shared.supportsAlternateIcons { return false }
         if anchor == .handoff, !Session.shared.hasIntelligence { return false }
         if anchor == .diagnostics, !diagnostics { return false }
         // No developer mode on an iPhone (the Mac's and the iPad's).
         if anchor == .developer, phone { return false }
-        let layouts = settingsLayouts(compact: compact)
-        return anchor.isOffered(phoneLayout: layouts.phone, padLayout: layouts.pad)
+        return anchor.isOffered(phoneLayout: phoneLayout, padLayout: padLayout, keyboard: keyboard)
+    }
+
+    /// The parts of Settings a search finds in a window with these layouts'
+    /// parts: Settings' own search field's and the address bar's.
+    @MainActor static func settingsSearch(phoneLayout: Bool, padLayout: Bool, keyboard: Bool = false) -> SettingsSearch {
+        SettingsSearch(anchors: SettingsAnchor.allCases.filter {
+            offers($0, phoneLayout: phoneLayout, padLayout: padLayout, keyboard: keyboard)
+        })
     }
 
     /// "iPhone" or "iPad", for what the app says about this device.
@@ -157,6 +172,7 @@ extension Command {
         case .contentBlocking: return "shield"
         case .linkMenu: return "contextualmenu.and.cursorarrow"
         case .find: return "text.magnifyingglass"
+        case .summarizePage: return "text.quote"
         // Passed on, as a message is forwarded: not the share sheet's own arrow, which sits beside it.
         case .handoff: return "arrowshape.turn.up.right"
         // A file going up and out, apart from the page's own arrow.

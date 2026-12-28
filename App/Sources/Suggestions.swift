@@ -19,6 +19,17 @@ import UIKit
 @MainActor
 final class Suggestions: ObservableObject {
     @Published private(set) var rows: [Suggestion] = []
+    private var listingState = PaletteListing()
+    private var allRows: [Suggestion] = []
+
+    func expand(_ row: Suggestion) -> Bool {
+        guard listing, case .showAll(let section) = row.action else { return false }
+        let first = listingState.expand(section, in: allRows)
+        rows = listingState.rows(allRows, listing: true).map(\.suggestion)
+        selection = rows.firstIndex { $0.id == first }
+        if let selected { KeyboardSelectionEvent(row: selected).announce() }
+        return true
+    }
     /// The row ↑ and ↓ have chosen; nil for the text as typed.
     @Published private(set) var selection: Int?
     /// The rows are everything there is, nothing typed yet: they show under
@@ -45,7 +56,7 @@ final class Suggestions: ObservableObject {
     /// what they were made from: made again only when the spaces, their
     /// tabs or bookmarks are other ones, or the window's width is, not for
     /// every letter.
-    private var index: (made: Autocomplete.Index, space: UUID, tab: UUID?, phone: Bool, windows: Bool, spaces: [Space])?
+    private var index: (made: Autocomplete.Index, space: UUID, tab: UUID?, phone: Bool, windows: Bool, canHandoff: Bool, spaces: [Space])?
 
     var selected: Suggestion? {
         selection.flatMap { rows.indices.contains($0) ? rows[$0] : nil }
@@ -97,6 +108,8 @@ final class Suggestions: ObservableObject {
 
     /// Typing is over, sent or not.
     func end() {
+        listingState = PaletteListing()
+        allRows = []
         sources.end()
         index = nil
         wide = false
@@ -159,7 +172,8 @@ final class Suggestions: ObservableObject {
             ? Autocomplete.history(sources.remembered.pages, query: query, shown: local, tabs: index?.made.tabs ?? [:], stale: !recalled) : []
         // The row ↑ and ↓ chose stays chosen as rows come in around it.
         let chosen = selected?.id
-        rows = Autocomplete.rows(local: local, history: history, meant: meant, engine: engine, wide: wide)
+        allRows = Autocomplete.rows(local: local, history: history, meant: meant, engine: engine, wide: wide)
+        rows = listingState.rows(allRows, listing: listing).map(\.suggestion)
         if let chosen { selection = rows.firstIndex { $0.id == chosen } }
     }
 
@@ -167,11 +181,11 @@ final class Suggestions: ObservableObject {
         let spaces = Session.shared.workspace.spaces
         // The commands and Settings' parts a window has go with its width.
         if let kept = index, kept.space == window.spaceID, kept.tab == window.tabID, kept.phone == window.phone,
-           kept.windows == window.makesWindows, kept.spaces == spaces {
+           kept.windows == window.makesWindows, kept.canHandoff == window.canHandoff, kept.spaces == spaces {
             return kept.made
         }
         let made = Autocomplete.Index(candidates(for: window))
-        index = (made, window.spaceID, window.tabID, window.phone, window.makesWindows, spaces)
+        index = (made, window.spaceID, window.tabID, window.phone, window.makesWindows, window.canHandoff, spaces)
         return made
     }
 
@@ -210,12 +224,8 @@ final class Suggestions: ObservableObject {
                 keywords: command.keywords, detail: Device.keys(for: command) ?? "", symbol: command.symbol
             ))
         }
-        for anchor in SettingsAnchor.allCases where Device.offers(anchor, compact: window.phone) {
-            list.append(Autocomplete.Candidate(
-                id: "setting-\(anchor.rawValue)", source: .setting, action: .setting(anchor), title: anchor.title,
-                keywords: anchor.keywords, detail: anchor.detail
-            ))
-        }
+        let layouts = Device.settingsLayouts(compact: window.phone)
+        list += Device.settingsSearch(phoneLayout: layouts.phone, padLayout: layouts.pad).candidates
         for bookmark in here?.bookmarks.flatMap(\.links) ?? [] {
             guard let url = bookmark.url else { continue }
             list.append(Autocomplete.Candidate(
@@ -232,16 +242,19 @@ final class Suggestions: ObservableObject {
 struct SuggestionList: View {
     let window: WindowModel
     @ObservedObject var suggestions: Suggestions
+    let heightChanged: (CGFloat) -> Void
     let choose: (Suggestion) -> Void
 
-    init(window: WindowModel, choose: @escaping (Suggestion) -> Void) {
+    init(window: WindowModel, heightChanged: @escaping (CGFloat) -> Void, choose: @escaping (Suggestion) -> Void) {
         self.window = window
         suggestions = window.suggestions
+        self.heightChanged = heightChanged
         self.choose = choose
     }
 
     var body: some View {
-        SuggestionRows(suggestions: suggestions, choose: choose)
+        SuggestionRows(rows: suggestions.rows, listing: suggestions.listing, selection: suggestions.selection,
+                       heightChanged: heightChanged, choose: choose)
         // In Liquid Glass with no colour of its own, as the bar under it is
         // while an address is typed: risen over the keyboard, the bar shows
         // the page where it now is, not the colour at the page's foot it
@@ -258,20 +271,15 @@ struct SuggestionList: View {
 /// for the command bar. With everything listed and nothing typed yet, each
 /// kind is under a heading.
 struct SuggestionRows: View {
-    @ObservedObject var suggestions: Suggestions
+    let rows: [Suggestion]
+    var listing = false
+    var selection: Int?
+    let heightChanged: (CGFloat) -> Void
     let choose: (Suggestion) -> Void
 
     static let rowHeight: CGFloat = 44
     static let headingHeight: CGFloat = 28
     static let inset: CGFloat = 6
-
-    /// The rows' height, headings included, before the room they have is counted.
-    @MainActor static func height(of suggestions: Suggestions) -> CGFloat {
-        let rows = suggestions.rows
-        guard !rows.isEmpty else { return 0 }
-        let headings = suggestions.listing ? Self.headings(rows).count : 0
-        return CGFloat(rows.count) * rowHeight + CGFloat(headings) * headingHeight + 2 * inset
-    }
 
     /// The heading over each row that starts another kind, by the row's place.
     static func headings(_ rows: [Suggestion]) -> [Int: String] {
@@ -300,42 +308,49 @@ struct SuggestionRows: View {
     }
 
     var body: some View {
-        let rows = suggestions.rows
-        let listing = suggestions.listing
-        let headings = listing ? Self.headings(rows) : [:]
         ScrollViewReader { scroller in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                        if let heading = headings[index] {
-                            Text(heading)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 10)
-                                .padding(.bottom, 4)
-                                .frame(minHeight: Self.headingHeight, alignment: .bottomLeading)
-                                .accessibilityAddTraits(.isHeader)
-                        }
-                        // Under a heading that says what the row is, it says
-                        // only what the heading can't: which space, which device.
-                        // The search engine is named on the first of its rows only: four
-                        // tags saying "Google" one under another say it no better than one.
-                        let again = index > 0 && Self.searches(row) && Self.searches(rows[index - 1])
-                        Button {
-                            choose(row)
-                        } label: {
-                            SuggestionRow(row: row, selected: index == suggestions.selection, named: !listing && !again)
-                        }
-                        .buttonStyle(RowPress())
-                        .id(row.id)
+                Group {
+                    // Typed results are bounded: measure every row so wrapping
+                    // and Dynamic Type determine the height, even offscreen.
+                    if rows.count <= Autocomplete.wideLimit {
+                        VStack(alignment: .leading, spacing: 0) { content }
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        // The empty palette can list a whole library. It already
+                        // fills the viewport; don't eagerly lay out all of it.
+                        LazyVStack(alignment: .leading, spacing: 0) { content }
                     }
                 }
-                .padding(Self.inset)
+                .padding(rows.isEmpty ? 0 : Self.inset)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { heightChanged($0) }
             }
             .scrollBounceBehavior(.basedOnSize)
-            .onChange(of: suggestions.selection) { _, index in
+            .onChange(of: selection) { _, index in
                 if let index, rows.indices.contains(index) { scroller.scrollTo(rows[index].id) }
             }
+        }
+    }
+
+    private var content: some View {
+        let headings = listing ? Self.headings(rows) : [:]
+        return ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+            if let heading = headings[index] {
+                Text(heading)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 4)
+                    .frame(minHeight: Self.headingHeight, alignment: .bottomLeading)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            // A heading names the kind; repeated engine rows name it once.
+            let again = index > 0 && Self.searches(row) && Self.searches(rows[index - 1])
+            Button { choose(row) } label: {
+                SuggestionRow(row: row, selected: index == selection, named: !listing && !again)
+            }
+            .buttonStyle(RowPress())
+            .id(row.id)
         }
     }
 
@@ -363,6 +378,10 @@ private struct RowPress: ButtonStyle {
 /// what else there is to say under it; and at the end where it came from,
 /// or a command's keys where there is a keyboard to press them on.
 private struct SuggestionRow: View {
+    private var expanding: Bool {
+        if case .showAll = row.action { return true }
+        return false
+    }
     let row: Suggestion
     let selected: Bool
     /// The row says where it came from; not under a heading that does.
@@ -378,6 +397,7 @@ private struct SuggestionRow: View {
     /// Where the row came from, when the heading over it doesn't already
     /// say: a device's name is the row's own.
     private var showsSource: Bool {
+        if expanding { return false }
         if named { return true }
         switch row.source {
         case .device: return true
@@ -389,12 +409,14 @@ private struct SuggestionRow: View {
         HStack(spacing: 10) {
             icon
                 .frame(width: 20, height: 20)
+                .opacity(expanding ? 0 : 1)
             VStack(alignment: .leading, spacing: 1) {
                 phrase
+                    .foregroundStyle(expanding ? .secondary : .primary)
                     .font(.subheadline)
                     .lineLimit(2)
                 // A command's second line is its keys, which are drawn at the end.
-                if !row.detail.isEmpty, keys == nil {
+                if !expanding, !row.detail.isEmpty, keys == nil {
                     Text(row.detail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -431,9 +453,9 @@ private struct SuggestionRow: View {
         .contentShape(Rectangle())
         .hoverEffect(.highlight)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(row.byMeaning ? "\(row.phrase), \(row.source.label), found by Apple Intelligence"
+        .accessibilityLabel(expanding ? row.detail : row.byMeaning ? "\(row.phrase), \(row.source.label), found by Apple Intelligence"
                                           : "\(row.phrase), \(row.source.label)")
-        .accessibilityValue(row.detail)
+        .accessibilityValue(expanding ? "" : row.detail)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
@@ -463,6 +485,7 @@ private struct SuggestionRow: View {
     /// The typed letters plain, the rest of the phrase in bold: what the row
     /// adds to what was typed.
     private var phrase: Text {
+        if expanding { return Text(verbatim: row.phrase).fontWeight(.regular).foregroundStyle(Color.secondary) }
         let letters = Array(row.phrase)
         let typed = row.typed
             .map { $0.clamped(to: 0..<letters.count) }

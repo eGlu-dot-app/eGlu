@@ -16,6 +16,16 @@ import SwiftUI
 @MainActor
 final class Suggestions: ObservableObject {
     @Published private(set) var rows: [Suggestion] = []
+    private var listingState = PaletteListing()
+    private var allRows: [Suggestion] = []
+
+    func expand(_ row: Suggestion) -> Bool {
+        guard listing, case .showAll(let section) = row.action else { return false }
+        let first = listingState.expand(section, in: allRows)
+        rows = listingState.rows(allRows, listing: true).map(\.suggestion)
+        selection = rows.firstIndex { $0.id == first }
+        return true
+    }
     /// The row ↑ and ↓ have chosen; nil for the text as typed.
     @Published private(set) var selection: Int?
     /// The rows are everything there is, nothing typed yet: they show under headings.
@@ -82,6 +92,8 @@ final class Suggestions: ObservableObject {
     }
 
     func end() {
+        listingState = PaletteListing()
+        allRows = []
         sources.end()
         index = nil
         wide = false
@@ -104,10 +116,11 @@ final class Suggestions: ObservableObject {
         selection = next < 0 ? nil : min(next, rows.count - 1)
     }
 
-    /// What Return does with nothing chosen, said at the field's end.
+    /// The explicit action always describes the field, not a selected row.
     func sendLabel(for text: String) -> String? {
         let typed = text.trimmingCharacters(in: .whitespaces)
-        guard !typed.isEmpty, typed != start else { return nil }
+        guard !typed.isEmpty else { return nil }
+        if typed == start { return String(localized: "Reload") }
         let engine = Session.shared.preferences.engine
         // What isn't a search is an address.
         if let url = Destination.url(for: typed, engine: engine), url != Destination.search(typed, engine: engine) {
@@ -142,7 +155,8 @@ final class Suggestions: ObservableObject {
             ? LocalServers.filter(sources.served.rows, for: query).map(server) : []
         // The row ↑ and ↓ chose stays chosen as rows come in around it.
         let chosen = selected?.id
-        rows = Autocomplete.rows(local: local + servers, history: history, meant: meant, engine: engine, wide: wide)
+        allRows = Autocomplete.rows(local: local + servers, history: history, meant: meant, engine: engine, wide: wide)
+        rows = listingState.rows(allRows, listing: listing).map(\.suggestion)
         if let chosen { selection = rows.firstIndex { $0.id == chosen } }
     }
 
@@ -196,12 +210,8 @@ final class Suggestions: ObservableObject {
                 keywords: command.keywords, detail: WindowModel.keys(for: command) ?? "", symbol: command.symbol
             ))
         }
-        // App Icon, the one part of the Mac's Settings the address bar goes
-        // to, as the iPhone and iPad's goes to each of theirs.
-        list.append(Autocomplete.Candidate(
-            id: "setting-\(SettingsAnchor.appIcon.rawValue)", source: .setting, action: .setting(.appIcon),
-            title: String(localized: "App Icon"), keywords: DockIcon.keywords, detail: String(localized: "The icon in the Dock")
-        ))
+        // The parts of Settings, as Settings' own search field finds them.
+        list += SettingsPane.search.candidates
         for bookmark in here?.bookmarks.flatMap(\.links) ?? [] {
             guard let url = bookmark.url else { continue }
             list.append(Autocomplete.Candidate(
@@ -248,6 +258,7 @@ extension Command {
         case .contentBlocking: return "shield"
         case .linkMenu: return "contextualmenu.and.cursorarrow"
         case .find: return "text.magnifyingglass"
+        case .summarizePage: return "text.quote"
         case .handoff: return "arrowshape.turn.up.right"
         case .handoffFile: return "arrow.up.doc"
         case .acceptWritingSuggestion: return "character.cursor.ibeam"
@@ -276,6 +287,10 @@ extension Command {
 /// is the space's colour, as the sidebar's ground is, so it reads as the
 /// browser's and not as more of the page it lies over.
 struct CommandBar: View {
+    static let fieldHeight: CGFloat = 56
+    static let actionHeight: CGFloat = 52
+    static let controlsHeight = fieldHeight + actionHeight
+
     @ObservedObject var model: WindowModel
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var suggestions: Suggestions
@@ -285,6 +300,7 @@ struct CommandBar: View {
     @State private var text = ""
     /// What the field held as it opened: the page's address, or nothing.
     @State private var started = ""
+    @FocusState private var submitFocused: Bool
 
     init(model: WindowModel, purpose: CommandBarPurpose, room: CGFloat) {
         self.model = model
@@ -308,22 +324,53 @@ struct CommandBar: View {
                     case .up: suggestions.move(-1)
                     case .down: suggestions.move(1)
                     case .cancel: close()
-                    case .send: send()
+                    case .send: send(taking: suggestions.selected)
                     }
                 }
-                if let label = suggestions.selected == nil ? suggestions.sendLabel(for: text) : nil {
-                    HStack(spacing: 4) {
-                        Text(label).lineLimit(1)
-                        Image(systemName: "return")
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-                    .transition(.opacity)
-                }
+                Button("Cancel", action: close)
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("commandBar.cancel")
             }
             .padding(.horizontal, 18)
-            .frame(height: 56)
+            .frame(height: Self.fieldHeight)
+            Divider().opacity(0.6)
+            let label = suggestions.sendLabel(for: text) ?? String(localized: "Open")
+            Button { send() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.up.right")
+                        .accessibilityHidden(true)
+                    Text(verbatim: label)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    if suggestions.selected == nil {
+                        Image(systemName: "return")
+                            .accessibilityHidden(true)
+                    }
+                }
+                .font(.system(size: 13, weight: .medium))
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(CommandSubmitStyle())
+            .disabled(suggestions.sendLabel(for: text) == nil)
+            .focusable()
+            .focused($submitFocused)
+            .onKeyPress(.return) {
+                guard submitFocused else { return .ignored }
+                send()
+                return .handled
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(Color.accentColor, lineWidth: 2)
+                    .opacity(submitFocused ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            .accessibilityLabel(Text(verbatim: label))
+            .accessibilityIdentifier("commandBar.submit")
+            .padding(.horizontal, 8)
+            .frame(height: Self.actionHeight)
             if !suggestions.rows.isEmpty {
                 Divider().opacity(0.6)
                 SuggestionRows(suggestions: suggestions, tint: model.space?.color.color ?? .accentColor,
@@ -351,25 +398,52 @@ struct CommandBar: View {
         .onChange(of: text) { _, now in suggestions.typed(now, in: model) }
     }
 
-    private func send() {
-        if let row = suggestions.selected {
-            model.run(row, purpose: purpose)
-            return
-        }
-        let typed = text.trimmingCharacters(in: .whitespaces)
-        guard !typed.isEmpty else { return close() }
-        model.commandBar = nil
-        // The page's own address sent again is a reload, as in Safari.
-        if purpose == .here, typed == started {
-            model.reload()
-        } else {
-            model.go(typed, newTab: purpose == .newTab)
-        }
+    private func send(taking selection: Suggestion? = nil) {
+        model.sendCommandBar(text, started: started, purpose: purpose, taking: selection)
     }
 
     private func close() {
-        model.commandBar = nil
-        model.focusPage()
+        model.dismissCommandBar()
+    }
+}
+
+/// Draw the action's whole target as SwiftUI content. AppKit's bordered
+/// style can leave the spacer between the title and Return unclickable.
+private struct CommandSubmitStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .background(.primary.opacity(configuration.isPressed ? 0.16 : 0.08),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+    }
+}
+
+extension WindowModel {
+    /// Return can take a chosen suggestion; the pointer action sends only
+    /// the field's words, even while a different suggestion is highlighted.
+    func sendCommandBar(_ text: String, started: String, purpose: CommandBarPurpose, taking selection: Suggestion? = nil) {
+        if let selection {
+            run(selection, purpose: purpose)
+            return
+        }
+        let typed = text.trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty else { return dismissCommandBar() }
+        commandBar = nil
+        // The page's own address sent again is a reload, as in Safari.
+        if purpose == .here, typed == started {
+            reload()
+            focusPage()
+        } else {
+            go(typed, newTab: purpose == .newTab)
+        }
+    }
+
+    func dismissCommandBar() {
+        commandBar = nil
+        focusPage()
     }
 }
 
@@ -446,6 +520,10 @@ struct SuggestionRows: View {
 /// the end where it came from, or a command's keys. The chosen row is filled
 /// with the space's colour, as Arc's is with the theme's.
 private struct SuggestionRow: View {
+    private var expanding: Bool {
+        if case .showAll = row.action { return true }
+        return false
+    }
     let row: Suggestion
     let selected: Bool
     var named = true
@@ -459,6 +537,7 @@ private struct SuggestionRow: View {
     }
 
     private var showsSource: Bool {
+        if expanding { return false }
         if named { return true }
         switch row.source {
         case .device: return true
@@ -470,11 +549,13 @@ private struct SuggestionRow: View {
         HStack(spacing: 10) {
             icon
                 .frame(width: 18, height: 18)
+                .opacity(expanding ? 0 : 1)
             VStack(alignment: .leading, spacing: 1) {
                 phrase
+                    .foregroundStyle(expanding ? .secondary : .primary)
                     .font(.system(size: 13))
                     .lineLimit(1)
-                if !row.detail.isEmpty, keys == nil {
+                if !expanding, !row.detail.isEmpty, keys == nil {
                     Text(row.detail)
                         .font(.system(size: 11))
                         .foregroundStyle(selected ? ink.opacity(0.75) : Color.secondary)
@@ -511,9 +592,9 @@ private struct SuggestionRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(row.byMeaning ? String(localized: "\(row.phrase), \(row.source.label), found by Apple Intelligence")
+        .accessibilityLabel(expanding ? row.detail : row.byMeaning ? String(localized: "\(row.phrase), \(row.source.label), found by Apple Intelligence")
                                           : String(localized: "\(row.phrase), \(row.source.label)"))
-        .accessibilityValue(row.detail)
+        .accessibilityValue(expanding ? "" : row.detail)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
@@ -543,6 +624,7 @@ private struct SuggestionRow: View {
     /// The typed letters plain, the rest of the phrase in bold: what the row
     /// adds to what was typed.
     private var phrase: Text {
+        if expanding { return Text(verbatim: row.phrase).fontWeight(.regular).foregroundStyle(selected ? ink : Color.secondary) }
         let letters = Array(row.phrase)
         let typed = row.typed
             .map { $0.clamped(to: 0..<letters.count) }

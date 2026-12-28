@@ -251,6 +251,7 @@ struct PinnedButton: View {
             })))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Pinned Tab, \(tab.label)")
+            .accessibilityValue(Pinned.isOpen(tab) ? String(localized: "Open") : String(localized: "Unloaded"))
             .accessibilityAddTraits(.isButton)
             .accessibilityHint("Shows its options. Its actions go to the other pinned tabs.")
             .accessibilityAction { window.pinned?.showOptions(from: nil) }
@@ -324,7 +325,7 @@ private struct PinnedMenu: ViewModifier {
         if #available(iOS 27.0, *) {
             content.popover(isPresented: $shown) {
                 if let list {
-                    PinnedRows(panel: list)
+                    PinnedPanelRows(panel: list)
                         // A list opened again is another panel: another view.
                         .id(ObjectIdentifier(list))
                         .frame(width: list.size.width, height: list.size.height)
@@ -340,7 +341,7 @@ private struct PinnedMenu: ViewModifier {
 }
 
 /// The panel's rows in the popover.
-private struct PinnedRows: UIViewRepresentable {
+private struct PinnedPanelRows: UIViewRepresentable {
     let panel: PinnedPanel
 
     func makeUIView(context: Context) -> PinnedPanel {
@@ -1246,7 +1247,7 @@ private final class PinnedRowView: UIControl {
         addSubview(dot)
         isAccessibilityElement = true
         accessibilityLabel = row.title
-        accessibilityValue = row.current ? String(localized: "Current") : row.open ? String(localized: "Open") : nil
+        accessibilityValue = row.open ? String(localized: "Open") : String(localized: "Unloaded")
         accessibilityTraits = row.current ? [.button, .selected] : .button
     }
 
